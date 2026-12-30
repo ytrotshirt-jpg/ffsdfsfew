@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "id": "muzica",
+  "version": "1.0.0",
+  "name": "Music Block",
+  "environment": "*",
+  "entrypoints": {
+    "main": ["com.example.muzica.MuzicaMod"],
+    "client": ["com.example.muzica.MuzicaClient"]
+  },
+  "depends": { "fabricloader": ">=0.19.5", "minecraft": "~26.3", "java": ">=25", "fabric-api": "*" }
+}
