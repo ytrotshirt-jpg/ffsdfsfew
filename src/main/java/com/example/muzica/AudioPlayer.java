@@ -14,6 +14,14 @@ public class AudioPlayer {
     public final BlockPos pos;
     public final String dimension;
     public volatile float volume;
+    public volatile boolean done;
+    private volatile SourceDataLine output;
+
+    /** Cat s-a redat din piesa, in microsecunde. */
+    public long positionMicros() {
+        SourceDataLine line = output;
+        return line == null ? 0 : line.getMicrosecondPosition();
+    }
 
     private final String url;
     private final Consumer<String> onError;
@@ -55,6 +63,7 @@ public class AudioPlayer {
                  SourceDataLine line = AudioSystem.getSourceDataLine(format)) {
                 line.open(format, 48000);
                 line.start();
+                output = line;
                 byte[] buffer = new byte[4096];
                 int read;
                 while (!stopped && (read = in.readNBytes(buffer, 0, buffer.length)) > 0) {
@@ -63,11 +72,15 @@ public class AudioPlayer {
                     line.write(buffer, 0, read - read % 4);
                 }
                 if (!stopped) line.drain();
+                output = null;
+                done = true;
             }
             if (!heard && !stopped) onError.accept("Nu am putut reda linkul. Actualizeaza yt-dlp.");
         } catch (Exception e) {
             if (!stopped) onError.accept("Eroare audio (ai yt-dlp si ffmpeg instalate?): " + e.getMessage());
         } finally {
+            output = null;
+            done = true;
             processes.forEach(Process::destroy);
         }
     }

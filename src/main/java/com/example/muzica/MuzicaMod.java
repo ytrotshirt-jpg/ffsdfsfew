@@ -7,6 +7,7 @@ import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
+import net.fabricmc.fabric.api.event.player.UseBlockCallback;
 import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
 import net.fabricmc.fabric.api.networking.v1.PlayerLookup;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
@@ -14,6 +15,7 @@ import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Registry;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
@@ -23,7 +25,9 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.item.BlockItem;
+import net.minecraft.world.InteractionResult;
 import net.minecraft.world.item.Item;
+import net.minecraft.world.item.component.CustomData;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockBehaviour;
 import net.minecraft.world.phys.BlockHitResult;
@@ -61,6 +65,18 @@ public class MuzicaMod implements ModInitializer {
                         .then(Commands.literal("play")
                                 .then(Commands.argument("link", StringArgumentType.greedyString())
                                         .executes(MuzicaMod::playCommand)))));
+
+        // Click dreapta cu un disc pe Music Block: canta piesa de pe disc.
+        UseBlockCallback.EVENT.register((player, world, hand, hit) -> {
+            if (!world.getBlockState(hit.getBlockPos()).is(musicBlock)) return InteractionResult.PASS;
+            CustomData data = player.getItemInHand(hand).get(DataComponents.CUSTOM_DATA);
+            String url = data == null ? "" : data.copyTag().getStringOr("muzica_url", "");
+            if (!YouTube.isValid(url)) return InteractionResult.PASS;
+            if (world instanceof ServerLevel level) {
+                play(level.getServer(), new Key(level, hit.getBlockPos().immutable()), url, null);
+            }
+            return InteractionResult.SUCCESS;
+        });
 
         // Daca blocul e spart, muzica si holograma dispar.
         ServerTickEvents.END_SERVER_TICK.register(server -> {
@@ -108,7 +124,12 @@ public class MuzicaMod implements ModInitializer {
             return 0;
         }
 
-        MinecraftServer server = source.getServer();
+        play(source.getServer(), key, url, source.getPlayerOrException().getScoreboardName());
+        return 1;
+    }
+
+    /** discFor = numele jucatorului care primeste discul, sau null daca piesa vine deja de pe disc. */
+    private static void play(MinecraftServer server, Key key, String url, String discFor) {
         stop(server, key);
         Object token = new Object();
         ACTIVE.put(key, token);
@@ -121,12 +142,23 @@ public class MuzicaMod implements ModInitializer {
                 if (ACTIVE.get(key) == token) {
                     removeHologram(server, key);
                     showHologram(server, key, title);
+                    if (discFor != null) giveDisc(server, key.level(), discFor, url, title);
                 }
             });
         }, "muzica-title");
         thread.setDaemon(true);
         thread.start();
-        return 1;
+    }
+
+    private static void giveDisc(MinecraftServer server, ServerLevel level, String player, String url, String title) {
+        run(server, level, "give " + player + " minecraft:music_disc_pigstep["
+                + "!minecraft:jukebox_playable,"
+                + "minecraft:custom_name={text:\"" + escape(title) + "\",color:\"#1ed760\",italic:false},"
+                + "minecraft:custom_data={muzica_url:\"" + escape(url) + "\"}]");
+    }
+
+    private static String escape(String text) {
+        return text.replace("\\", "\\\\").replace("\"", "\\\"");
     }
 
     private static int stopCommand(CommandContext<CommandSourceStack> ctx) throws CommandSyntaxException {
@@ -155,7 +187,7 @@ public class MuzicaMod implements ModInitializer {
 
     private static void showHologram(MinecraftServer server, Key key, String title) {
         BlockPos p = key.pos();
-        String safe = title.replace("\\", "\\\\").replace("\"", "\\\"");
+        String safe = escape(title);
         run(server, key.level(), "summon minecraft:text_display "
                 + (p.getX() + 0.5) + " " + (p.getY() + 1.5) + " " + (p.getZ() + 0.5)
                 + " {billboard:\"center\",Tags:[\"" + tag(p) + "\"],line_width:160,background:-1442840576,"
